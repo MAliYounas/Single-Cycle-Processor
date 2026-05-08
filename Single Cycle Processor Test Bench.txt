@@ -1,0 +1,101 @@
+`timescale 1ns / 1ps
+
+module single_cycle_cpu_tb;
+
+    reg clk;
+    reg reset;
+
+    wire [31:0] program_counter_out;
+    wire [31:0] instruction_out;
+    wire [31:0] alu_result_out;
+    wire [31:0] memory_read_out;
+    wire zero_flag;
+
+    single_cycle_cpu_top uut (
+        .clk(clk),
+        .reset(reset),
+        .program_counter_out(program_counter_out),
+        .instruction_out(instruction_out),
+        .alu_result_out(alu_result_out),
+        .memory_read_out(memory_read_out),
+        .zero_flag(zero_flag)
+    );
+
+    initial begin
+        $dumpfile("cpu.vcd");
+        $dumpvars(0, single_cycle_cpu_tb);
+    end
+
+    initial begin
+        clk = 0;
+        forever #5 clk = ~clk;
+    end
+
+    initial begin
+        reset = 1;
+        #12;
+        reset = 0;
+
+        #150;
+
+        $display("\n========== FINAL REGISTER STATE ==========");
+        $display(" x1 = %0d | x2 = %0d | x3 = %0d",
+                 uut.RF.registers[1],
+                 uut.RF.registers[2],
+                 uut.RF.registers[3]);
+
+        $display(" x4 = %0d | x5 = %0d | x6 = %0d",
+                 uut.RF.registers[4],
+                 uut.RF.registers[5],
+                 uut.RF.registers[6]);
+
+        $display("\n========== DATA MEMORY ==========");
+        $display(" mem[0] = %0d", uut.DMEM.memory_array[0]);
+        $display(" mem[1] = %0d", uut.DMEM.memory_array[1]);
+
+        $display("\nSimulation Complete\n");
+        $finish;
+    end
+
+    reg [255:0] mnemonic;
+
+    always @(instruction_out) begin
+        case (instruction_out[6:0])
+            7'b0000011: mnemonic = "LW ";
+            7'b0100011: mnemonic = "SW ";
+            7'b1100011: mnemonic = "BEQ";
+
+            7'b0110011: begin
+                case (instruction_out[14:12])
+                    3'b000: mnemonic = (instruction_out[31:25] == 7'h20) ? "SUB" : "ADD";
+                    3'b111: mnemonic = "AND";
+                    3'b110: mnemonic = "OR ";
+                    default: mnemonic = "ALU";
+                endcase
+            end
+
+            default: mnemonic = "NOP";
+        endcase
+    end
+
+    initial begin
+        $display("\n========== EXECUTION TRACE ==========");
+        $display(" TIME   |   PC     | INSTR     | MNEM | ALU OUT | Z");
+        $display("------------------------------------------------------");
+
+        forever begin
+            @(negedge clk);
+
+            if (instruction_out != 0 && instruction_out !== 32'hx) begin
+                $display("%6t | %h | %h | %s | %h | %b",
+                         $time,
+                         program_counter_out,
+                         instruction_out,
+                         mnemonic,
+                         alu_result_out,
+                         zero_flag);
+            end
+        end
+    end
+
+endmodule

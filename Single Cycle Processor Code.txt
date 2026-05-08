@@ -1,0 +1,408 @@
+`timescale 1ns / 1ps
+
+module adder_32bit(
+    input  wire [31:0] input_a,
+    input  wire [31:0] input_b,
+    output wire [31:0] sum_out
+);
+    assign sum_out = input_a + input_b;
+endmodule
+
+
+module alu_control_unit(
+    input  wire [1:0] alu_operation,
+    input  wire [2:0] instruction_funct3,
+    input  wire [6:0] instruction_funct7,
+    output reg  [3:0] alu_operation_code
+);
+
+    always @(*) begin
+        case (alu_operation)
+            2'b00: alu_operation_code = 4'b0010;
+            2'b01: alu_operation_code = 4'b0110;
+
+            2'b10: begin
+                case (instruction_funct3)
+                    3'b000: begin
+                        if (instruction_funct7[5])
+                            alu_operation_code = 4'b0110;
+                        else
+                            alu_operation_code = 4'b0010;
+                    end
+                    3'b110: alu_operation_code = 4'b0011;
+                    3'b111: alu_operation_code = 4'b0000;
+                    default: alu_operation_code = 4'b0010;
+                endcase
+            end
+
+            default: alu_operation_code = 4'b0010;
+        endcase
+    end
+endmodule
+
+
+module arithmetic_logic_unit(
+    input  wire [31:0] operand_a,
+    input  wire [31:0] operand_b,
+    input  wire [3:0]  alu_operation_code,
+    output reg  [31:0] alu_result,
+    output reg         zero_flag
+);
+
+    always @(*) begin
+        case (alu_operation_code)
+            4'b0000: alu_result = operand_a & operand_b;
+            4'b0010: alu_result = operand_a + operand_b;
+            4'b0011: alu_result = operand_a | operand_b;
+            4'b0110: alu_result = operand_a - operand_b;
+            default: alu_result = 32'd0;
+        endcase
+
+        zero_flag = (alu_result == 32'd0);
+    end
+endmodule
+
+
+module main_control_unit(
+    input  wire [6:0] opcode,
+    output reg        use_immediate,
+    output reg        select_memory_to_register,
+    output reg        register_write_enable,
+    output reg        memory_read_enable,
+    output reg        memory_write_enable,
+    output reg        branch_enable,
+    output reg [1:0]  alu_operation
+);
+
+    always @(*) begin
+        use_immediate              = 0;
+        select_memory_to_register  = 0;
+        register_write_enable      = 0;
+        memory_read_enable         = 0;
+        memory_write_enable        = 0;
+        branch_enable              = 0;
+        alu_operation              = 2'b00;
+
+        case (opcode)
+            7'b0110011: begin
+                register_write_enable = 1;
+                alu_operation = 2'b10;
+            end
+
+            7'b0000011: begin
+                use_immediate = 1;
+                memory_read_enable = 1;
+                select_memory_to_register = 1;
+                register_write_enable = 1;
+                alu_operation = 2'b00;
+            end
+
+            7'b0100011: begin
+                use_immediate = 1;
+                memory_write_enable = 1;
+                alu_operation = 2'b00;
+            end
+
+            7'b1100011: begin
+                branch_enable = 1;
+                alu_operation = 2'b01;
+            end
+        endcase
+    end
+endmodule
+
+
+module data_memory_unit(
+    input clk,
+    input memory_read,
+    input memory_write,
+    input  wire [31:0] address,
+    input  wire [31:0] write_data,
+    output reg  [31:0] read_data
+);
+
+    reg [31:0] memory_array [0:255];
+    integer i;
+
+    initial begin
+        for (i = 0; i < 256; i = i + 1)
+            memory_array[i] = 0;
+
+        memory_array[0] = 32'd10;
+        memory_array[1] = 32'd20;
+    end
+
+    always @(*) begin
+        if (memory_read)
+            read_data = memory_array[address[9:2]];
+        else
+            read_data = 0;
+    end
+
+    always @(posedge clk) begin
+        if (memory_write)
+            memory_array[address[9:2]] <= write_data;
+    end
+endmodule
+
+
+module immediate_generator_unit(
+    input  wire [31:0] instruction,
+    output reg  [31:0] immediate_value
+);
+
+    wire [6:0] opcode = instruction[6:0];
+
+    always @(*) begin
+        case (opcode)
+            7'b0000011: immediate_value = {{20{instruction[31]}}, instruction[31:20]};
+            7'b0100011: immediate_value = {{20{instruction[31]}}, instruction[31:25], instruction[11:7]};
+            7'b1100011: immediate_value = {{19{instruction[31]}}, instruction[31], instruction[7],
+                                            instruction[30:25], instruction[11:8], 1'b0};
+            default: immediate_value = 0;
+        endcase
+    end
+endmodule
+
+
+module instruction_decoder_unit(
+    input  wire [31:0] instruction,
+    output wire [6:0]  opcode,
+    output wire [4:0]  destination_register,
+    output wire [2:0]  funct3,
+    output wire [4:0]  source_register_1,
+    output wire [4:0]  source_register_2,
+    output wire [6:0]  funct7,
+    output wire [31:0] immediate_value
+);
+
+    assign opcode = instruction[6:0];
+    assign destination_register = instruction[11:7];
+    assign funct3 = instruction[14:12];
+    assign source_register_1 = instruction[19:15];
+    assign source_register_2 = instruction[24:20];
+    assign funct7 = instruction[31:25];
+
+    immediate_generator_unit imm_gen(
+        .instruction(instruction),
+        .immediate_value(immediate_value)
+    );
+endmodule
+
+
+module instruction_memory_unit(
+    input  wire [31:0] program_counter,
+    input  wire reset,
+    output wire [31:0] instruction,
+    output wire [6:0]  opcode,
+    output wire [4:0]  destination_register,
+    output wire [2:0]  funct3,
+    output wire [4:0]  source_register_1,
+    output wire [4:0]  source_register_2,
+    output wire [6:0]  funct7,
+    output wire [31:0] immediate_value
+);
+
+    reg [7:0] instruction_memory [0:63];
+    integer i;
+
+    assign instruction = {instruction_memory[program_counter+3],
+                          instruction_memory[program_counter+2],
+                          instruction_memory[program_counter+1],
+                          instruction_memory[program_counter]};
+
+    instruction_decoder_unit decoder(
+        .instruction(instruction),
+        .opcode(opcode),
+        .destination_register(destination_register),
+        .funct3(funct3),
+        .source_register_1(source_register_1),
+        .source_register_2(source_register_2),
+        .funct7(funct7),
+        .immediate_value(immediate_value)
+    );
+
+    task load_program;
+        begin
+            for (i = 0; i < 64; i = i + 1)
+                instruction_memory[i] = 8'h00;
+
+            instruction_memory[0] = 8'h83;
+            instruction_memory[1] = 8'h20;
+            instruction_memory[2] = 8'h00;
+            instruction_memory[3] = 8'h00;
+        end
+    endtask
+
+    initial load_program();
+
+    always @(posedge reset) load_program();
+endmodule
+
+
+module mux_2to1_32bit(
+    input  [31:0] input_0,
+    input  [31:0] input_1,
+    input         select,
+    output reg [31:0] output_data
+);
+
+    always @(*) begin
+        output_data = select ? input_1 : input_0;
+    end
+endmodule
+
+
+module program_counter_register(
+    input clk,
+    input reset,
+    input [31:0] next_pc,
+    output reg [31:0] current_pc
+);
+
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            current_pc <= 0;
+        else
+            current_pc <= next_pc;
+    end
+endmodule
+
+
+module register_file_unit(
+    input clk,
+    input reset,
+    input register_write_enable,
+    input [4:0] read_register_1,
+    input [4:0] read_register_2,
+    input [4:0] write_register,
+    input [31:0] write_data,
+    output wire [31:0] read_data_1,
+    output wire [31:0] read_data_2
+);
+
+    reg [31:0] registers [0:31];
+    integer i;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            for (i = 0; i < 32; i = i + 1)
+                registers[i] <= 0;
+        else begin
+            if (register_write_enable && write_register != 0)
+                registers[write_register] <= write_data;
+
+            registers[0] <= 0;
+        end
+    end
+
+    assign read_data_1 = registers[read_register_1];
+    assign read_data_2 = registers[read_register_2];
+endmodule
+
+
+module single_cycle_cpu_top(
+    input clk,
+    input reset,
+    output [31:0] program_counter_out,
+    output [31:0] instruction_out,
+    output [31:0] alu_result_out,
+    output [31:0] memory_read_out,
+    output zero_flag
+);
+
+    wire [31:0] pc_next, pc_plus_4, branch_target;
+    wire [31:0] immediate_value;
+    wire [6:0] opcode;
+    wire [4:0] rd, rs1, rs2;
+    wire [2:0] funct3;
+    wire [6:0] funct7;
+
+    wire [31:0] reg_data_1, reg_data_2;
+    wire [31:0] alu_input_b, write_back_data;
+    wire [3:0] alu_control_signal;
+
+    wire alu_src, mem_to_reg, reg_write, mem_read, mem_write, branch;
+    wire [1:0] alu_op;
+    wire branch_taken;
+
+    program_counter_register PC(
+        .clk(clk),
+        .reset(reset),
+        .next_pc(pc_next),
+        .current_pc(program_counter_out)
+    );
+
+    instruction_memory_unit IMEM(
+        .program_counter(program_counter_out),
+        .reset(reset),
+        .instruction(instruction_out),
+        .opcode(opcode),
+        .destination_register(rd),
+        .funct3(funct3),
+        .source_register_1(rs1),
+        .source_register_2(rs2),
+        .funct7(funct7),
+        .immediate_value(immediate_value)
+    );
+
+    adder_32bit PC_ADD(.input_a(program_counter_out), .input_b(4), .sum_out(pc_plus_4));
+
+    main_control_unit CTRL(
+        .opcode(opcode),
+        .use_immediate(alu_src),
+        .select_memory_to_register(mem_to_reg),
+        .register_write_enable(reg_write),
+        .memory_read_enable(mem_read),
+        .memory_write_enable(mem_write),
+        .branch_enable(branch),
+        .alu_operation(alu_op)
+    );
+
+    register_file_unit RF(
+        .clk(clk),
+        .reset(reset),
+        .register_write_enable(reg_write),
+        .read_register_1(rs1),
+        .read_register_2(rs2),
+        .write_register(rd),
+        .write_data(write_back_data),
+        .read_data_1(reg_data_1),
+        .read_data_2(reg_data_2)
+    );
+
+    adder_32bit BR_ADD(.input_a(program_counter_out), .input_b(immediate_value), .sum_out(branch_target));
+
+    assign branch_taken = branch & zero_flag;
+
+    mux_2to1_32bit PC_MUX(.input_0(pc_plus_4), .input_1(branch_target), .select(branch_taken), .output_data(pc_next));
+
+    mux_2to1_32bit ALU_MUX(.input_0(reg_data_2), .input_1(immediate_value), .select(alu_src), .output_data(alu_input_b));
+
+    alu_control_unit ALU_CTRL(
+        .alu_operation(alu_op),
+        .instruction_funct3(funct3),
+        .instruction_funct7(funct7),
+        .alu_operation_code(alu_control_signal)
+    );
+
+    arithmetic_logic_unit ALU(
+        .operand_a(reg_data_1),
+        .operand_b(alu_input_b),
+        .alu_operation_code(alu_control_signal),
+        .alu_result(alu_result_out),
+        .zero_flag(zero_flag)
+    );
+
+    data_memory_unit DMEM(
+        .clk(clk),
+        .memory_read(mem_read),
+        .memory_write(mem_write),
+        .address(alu_result_out),
+        .write_data(reg_data_2),
+        .read_data(memory_read_out)
+    );
+
+    mux_2to1_32bit WB_MUX(.input_0(alu_result_out), .input_1(memory_read_out), .select(mem_to_reg), .output_data(write_back_data));
+
+endmodule
