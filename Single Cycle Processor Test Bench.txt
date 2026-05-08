@@ -1,99 +1,90 @@
 `timescale 1ns / 1ps
 
-module single_cycle_cpu_tb;
+module single_cycle_processor_tb;
 
     reg clk;
     reg reset;
 
-    wire [31:0] program_counter_out;
-    wire [31:0] instruction_out;
-    wire [31:0] alu_result_out;
-    wire [31:0] memory_read_out;
-    wire zero_flag;
+    wire [31:0] pc_out;
+    wire [31:0] instruction;
+    wire [31:0] alu_result;
+    wire [31:0] read_data;
+    wire        zero_flag;
 
-    single_cycle_cpu_top uut (
+    single_cycle_processor uut (
         .clk(clk),
         .reset(reset),
-        .program_counter_out(program_counter_out),
-        .instruction_out(instruction_out),
-        .alu_result_out(alu_result_out),
-        .memory_read_out(memory_read_out),
+        .pc_out(pc_out),
+        .instruction(instruction),
+        .alu_result(alu_result),
+        .read_data(read_data),
         .zero_flag(zero_flag)
     );
 
     initial begin
-        $dumpfile("cpu.vcd");
-        $dumpvars(0, single_cycle_cpu_tb);
+        $dumpfile("single_cycle_processor.vcd");
+        $dumpvars(0, single_cycle_processor_tb);
     end
 
     initial begin
-        clk = 0;
+        clk = 1'b0;
         forever #5 clk = ~clk;
     end
 
     initial begin
-        reset = 1;
+        reset = 1'b1;
         #12;
-        reset = 0;
+        reset = 1'b0;
 
         #150;
 
-        $display("\n========== FINAL REGISTER STATE ==========");
-        $display(" x1 = %0d | x2 = %0d | x3 = %0d",
-                 uut.RF.registers[1],
-                 uut.RF.registers[2],
-                 uut.RF.registers[3]);
+        $display("\n[FINAL REGISTER VALUES]");
+        $display("x1: %d (Expected: 10)", uut.regs.registers[1]);
+        $display("x2: %d (Expected: 20)", uut.regs.registers[2]);
+        $display("x3: %d (Expected: 30)", uut.regs.registers[3]);
+        $display("x4: %d (Expected: 10)", uut.regs.registers[4]);
+        $display("x5: %d (Expected: 10)", uut.regs.registers[5]);
+        $display("x6: %d (Expected: 30)", uut.regs.registers[6]);
 
-        $display(" x4 = %0d | x5 = %0d | x6 = %0d",
-                 uut.RF.registers[4],
-                 uut.RF.registers[5],
-                 uut.RF.registers[6]);
+        $display("\n[FINAL DATA MEMORY VALUES]");
+        $display("mem[8] : %d (Expected: 30)", uut.dmem.mem[2]);
+        $display("mem[12]: %d (Expected: 0)",  uut.dmem.mem[3]);
+        $display("mem[16]: %d (Expected: 20)", uut.dmem.mem[4]);
+        
+        $display("\nSIMULATION COMPLETE\n");
 
-        $display("\n========== DATA MEMORY ==========");
-        $display(" mem[0] = %0d", uut.DMEM.memory_array[0]);
-        $display(" mem[1] = %0d", uut.DMEM.memory_array[1]);
-
-        $display("\nSimulation Complete\n");
         $finish;
     end
 
+    // --- Instruction Decoder for Simulation Trace ---
     reg [255:0] mnemonic;
-
-    always @(instruction_out) begin
-        case (instruction_out[6:0])
-            7'b0000011: mnemonic = "LW ";
-            7'b0100011: mnemonic = "SW ";
-            7'b1100011: mnemonic = "BEQ";
-
+    always @(instruction) begin
+        case (instruction[6:0])
+            7'b0000011: mnemonic = "lw";
+            7'b0100011: mnemonic = "sw";
+            7'b1100011: mnemonic = "beq";
             7'b0110011: begin
-                case (instruction_out[14:12])
-                    3'b000: mnemonic = (instruction_out[31:25] == 7'h20) ? "SUB" : "ADD";
-                    3'b111: mnemonic = "AND";
-                    3'b110: mnemonic = "OR ";
-                    default: mnemonic = "ALU";
+                case (instruction[14:12])
+                    3'b000: mnemonic = (instruction[31:25] == 7'h20) ? "sub" : "add";
+                    3'b111: mnemonic = "and";
+                    3'b110: mnemonic = "or";
+                    default: mnemonic = "unknown";
                 endcase
             end
-
-            default: mnemonic = "NOP";
+            default: mnemonic = "nop/unknown";
         endcase
     end
 
     initial begin
-        $display("\n========== EXECUTION TRACE ==========");
-        $display(" TIME   |   PC     | INSTR     | MNEM | ALU OUT | Z");
-        $display("------------------------------------------------------");
-
+        $display("\n[SIMULATION TRACE]");
+        $display("-------------------------------------------------------");
+        $display(" Time |  PC  | Instruction | Mnemonic | ALU Out | Zero");
+        $display("-------------------------------------------------------");
         forever begin
             @(negedge clk);
-
-            if (instruction_out != 0 && instruction_out !== 32'hx) begin
-                $display("%6t | %h | %h | %s | %h | %b",
-                         $time,
-                         program_counter_out,
-                         instruction_out,
-                         mnemonic,
-                         alu_result_out,
-                         zero_flag);
+            if (instruction != 32'h0 && instruction !== 32'hx) begin
+                $display(" %4t |  %h |  %h |   %-5s  | %h |  %b", 
+                         $time, pc_out, instruction, mnemonic, alu_result, zero_flag);
             end
         end
     end
