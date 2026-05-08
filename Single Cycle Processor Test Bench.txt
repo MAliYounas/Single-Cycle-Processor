@@ -99,4 +99,3 @@ module single_cycle_cpu_tb;
     end
 
 endmodule
-
